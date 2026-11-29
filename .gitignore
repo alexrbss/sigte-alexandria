@@ -1,0 +1,12 @@
+dist/
+node_modules/
+*.zip
+.env*
+
+!.env.example
+work/
+.DS_Store
+*.log
+.aws/
+*.pem
+*.key

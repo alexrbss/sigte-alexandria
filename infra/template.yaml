@@ -1,0 +1,221 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: SIGTE academic authenticated WebSocket chat (existing Learner Lab role)
+Parameters:
+  FrontendUrl:
+    Type: String
+    AllowedPattern: 'https://[^/]+/'
+  CodeBucket:
+    Type: String
+  CodeKey:
+    Type: String
+  GeminiModel:
+    Type: String
+  CognitoDomainPrefix:
+    Type: String
+  ExecutionRoleArn:
+    Type: String
+Resources:
+  Pool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: sigte-alexandria
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+  Client:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: sigte-browser
+      UserPoolId: !Ref Pool
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email, profile]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs: [!Ref FrontendUrl, 'https://main.doe626c8qm0sc.amplifyapp.com/']
+      LogoutURLs: [!Ref FrontendUrl, 'https://main.doe626c8qm0sc.amplifyapp.com/']
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AccessTokenValidity: 15
+      IdTokenValidity: 15
+      RefreshTokenValidity: 1
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+  LoginDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Ref CognitoDomainPrefix
+      UserPoolId: !Ref Pool
+  GeminiSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: sigte-alexandria-gemini
+      Description: Gemini API key, supplied securely after deployment
+  Connections:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: connectionId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: connectionId
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: sigte-alexandria-chat
+      ProtocolType: WEBSOCKET
+      RouteSelectionExpression: '$request.body.action'
+  AuthFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: sigte-alexandria-authorizer
+      Runtime: nodejs22.x
+      Handler: authorizer.handler
+      Role: !Ref ExecutionRoleArn
+      Timeout: 10
+      MemorySize: 128
+      Code:
+        S3Bucket: !Ref CodeBucket
+        S3Key: !Ref CodeKey
+      Environment:
+        Variables:
+          USER_POOL_ID: !Ref Pool
+          CLIENT_ID: !Ref Client
+  ChatFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: sigte-alexandria-chat
+      Runtime: nodejs22.x
+      Handler: handler.handler
+      Role: !Ref ExecutionRoleArn
+      Timeout: 28
+      MemorySize: 256
+      Code:
+        S3Bucket: !Ref CodeBucket
+        S3Key: !Ref CodeKey
+      Environment:
+        Variables:
+          CONNECTIONS_TABLE: !Ref Connections
+          GEMINI_SECRET_ARN: !Ref GeminiSecret
+          GEMINI_MODEL: !Ref GeminiModel
+          WS_MANAGEMENT_ENDPOINT: !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com/prod'
+  AuthLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AuthFunction}'
+      RetentionInDays: 7
+  ChatLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${ChatFunction}'
+      RetentionInDays: 7
+  Authorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref Api
+      Name: sigte-cognito-access-token
+      AuthorizerType: REQUEST
+      AuthorizerUri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${AuthFunction.Arn}/invocations'
+      IdentitySource: ['route.request.querystring.access_token']
+  AuthorizerPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref AuthFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/authorizers/${Authorizer}'
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ChatFunction.Arn}/invocations'
+      IntegrationMethod: POST
+      TimeoutInMillis: 29000
+  ConnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: '$connect'
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref Authorizer
+      Target: !Join ['/', [integrations, !Ref Integration]]
+  DisconnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: '$disconnect'
+      AuthorizationType: NONE
+      Target: !Join ['/', [integrations, !Ref Integration]]
+  DefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: '$default'
+      AuthorizationType: NONE
+      Target: !Join ['/', [integrations, !Ref Integration]]
+  ConnectPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ChatFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/prod/$connect'
+  DisconnectPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ChatFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/prod/$disconnect'
+  DefaultPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ChatFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/prod/$default'
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: [ConnectRoute,DisconnectRoute,DefaultRoute]
+    Properties:
+      ApiId: !Ref Api
+      StageName: prod
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 5
+        ThrottlingRateLimit: 2
+        DataTraceEnabled: false
+Outputs:
+  UserPoolId:
+    Value: !Ref Pool
+  ClientId:
+    Value: !Ref Client
+  CognitoDomain:
+    Value: !Sub 'https://${CognitoDomainPrefix}.auth.${AWS::Region}.amazoncognito.com'
+  ApiId:
+    Value: !Ref Api
+  WebSocketDefaultUrl:
+    Value: !Sub 'wss://${Api}.execute-api.${AWS::Region}.amazonaws.com/prod'
+  GeminiSecretArn:
+    Value: !Ref GeminiSecret
+  ConnectionsTable:
+    Value: !Ref Connections
+  ChatFunctionName:
+    Value: !Ref ChatFunction
+

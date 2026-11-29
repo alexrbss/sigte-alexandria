@@ -1,0 +1,1 @@
+{"name":"sigte-chat-backend","private":true,"type":"module","dependencies":{"@aws-sdk/client-apigatewaymanagementapi":"^3.0.0","@aws-sdk/client-dynamodb":"^3.0.0","@aws-sdk/client-s3":"^3.1175.0","@aws-sdk/client-secrets-manager":"^3.0.0","@aws-sdk/lib-dynamodb":"^3.0.0","@aws-sdk/s3-request-presigner":"^3.1175.0","aws-jwt-verify":"^5.1.1"}}

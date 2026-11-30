@@ -613,9 +613,6 @@ document.addEventListener("click", (e) => {
     case "cognito-login":
       beginLogin().catch(() => { loginError = "Não foi possível iniciar o login. Tente novamente."; login(); });
       break;
-    case "chat-reconnect":
-      connectChat(true);
-      break;
     case "logout":
       disconnectChat();
       signedIn = false;

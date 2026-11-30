@@ -4,7 +4,7 @@ export const config = Object.freeze({
   clientId: "331htecibia8s7is6m06ukmrjf",
   redirectUri: globalThis.location?.origin === "https://main.doe626c8qm0sc.amplifyapp.com" ? "https://main.doe626c8qm0sc.amplifyapp.com/" : "https://rubens.atchin.web.ufersa.dev.br/",
   profileApiUrl: "https://fef7gzy676.execute-api.us-east-1.amazonaws.com",
-  wsUrl: "wss://api.rubens.atchin.web.ufersa.dev.br",
+  chatApiUrl: "https://n35wso5fb4.execute-api.us-east-1.amazonaws.com/v1/chat",
 });
 
 

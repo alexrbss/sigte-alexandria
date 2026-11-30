@@ -1,0 +1,151 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: SIGTE Strands agent, authenticated REST chat and per-conversation history
+Parameters:
+  CodeBucket:
+    Type: String
+  CodeKey:
+    Type: String
+  UserPoolId:
+    Type: String
+  ClientId:
+    Type: String
+  GeminiSecretArn:
+    Type: String
+  GeminiModel:
+    Type: String
+  ExecutionRoleArn:
+    Type: String
+  FrontendOrigin:
+    Type: String
+    Default: https://rubens.atchin.web.ufersa.dev.br
+Resources:
+  History:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: sigte-alexandria-agent-history
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: sessionKey
+          AttributeType: S
+      KeySchema:
+        - AttributeName: sessionKey
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+  Function:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: sigte-alexandria-agent-chat
+      Runtime: python3.12
+      Handler: handler.handler
+      Role: !Ref ExecutionRoleArn
+      Timeout: 27
+      MemorySize: 512
+      Code:
+        S3Bucket: !Ref CodeBucket
+        S3Key: !Ref CodeKey
+      Environment:
+        Variables:
+          CHAT_HISTORY_TABLE: !Ref History
+          CLIENT_ID: !Ref ClientId
+          GEMINI_SECRET_ARN: !Ref GeminiSecretArn
+          GEMINI_MODEL: !Ref GeminiModel
+          FRONTEND_ORIGINS: !Sub '${FrontendOrigin},https://main.doe626c8qm0sc.amplifyapp.com'
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Function}'
+      RetentionInDays: 7
+  Api:
+    Type: AWS::ApiGateway::RestApi
+    Properties:
+      Name: sigte-alexandria-agent-chat
+      EndpointConfiguration:
+        Types: [REGIONAL]
+  ChatResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref Api
+      ParentId: !GetAtt Api.RootResourceId
+      PathPart: chat
+  Authorizer:
+    Type: AWS::ApiGateway::Authorizer
+    Properties:
+      RestApiId: !Ref Api
+      Name: sigte-cognito-agent
+      IdentitySource: method.request.header.Authorization
+      Type: COGNITO_USER_POOLS
+      ProviderARNs:
+        - !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${UserPoolId}'
+  PostChat:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref Api
+      ResourceId: !Ref ChatResource
+      HttpMethod: POST
+      AuthorizationType: COGNITO_USER_POOLS
+      AuthorizerId: !Ref Authorizer
+      AuthorizationScopes: [openid]
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${Function.Arn}/invocations'
+  OptionsChat:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref Api
+      ResourceId: !Ref ChatResource
+      HttpMethod: OPTIONS
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${Function.Arn}/invocations'
+  Gateway4xx:
+    Type: AWS::ApiGateway::GatewayResponse
+    Properties:
+      RestApiId: !Ref Api
+      ResponseType: DEFAULT_4XX
+      ResponseParameters:
+        gatewayresponse.header.Access-Control-Allow-Origin: "'*'"
+  Gateway5xx:
+    Type: AWS::ApiGateway::GatewayResponse
+    Properties:
+      RestApiId: !Ref Api
+      ResponseType: DEFAULT_5XX
+      ResponseParameters:
+        gatewayresponse.header.Access-Control-Allow-Origin: "'*'"
+  DeploymentV1:
+    Type: AWS::ApiGateway::Deployment
+    DependsOn: [PostChat, OptionsChat, Gateway4xx, Gateway5xx]
+    Properties:
+      RestApiId: !Ref Api
+  Stage:
+    Type: AWS::ApiGateway::Stage
+    Properties:
+      RestApiId: !Ref Api
+      DeploymentId: !Ref DeploymentV1
+      StageName: v1
+      MethodSettings:
+        - HttpMethod: '*'
+          ResourcePath: '/*'
+          ThrottlingRateLimit: 2
+          ThrottlingBurstLimit: 5
+  PostPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Function
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/v1/POST/chat'
+  OptionsPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Function
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/v1/OPTIONS/chat'
+Outputs:
+  ChatEndpoint:
+    Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${Stage}/chat'

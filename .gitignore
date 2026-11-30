@@ -10,3 +10,4 @@ work/
 .aws/
 *.pem
 *.key
+__pycache__/

@@ -22,7 +22,7 @@ Veja [AVALIACAO-11.md](AVALIACAO-11.md) para o perfil com S3 e DynamoDB.
 
 - Login Cognito com PKCE, access token em memória e saída.
 - Perfil autenticado com foto privada no S3 e dados persistidos no DynamoDB por GET/PUT /profile.
-- Chat autenticado por WebSocket, processamento pela rota `$default`, Gemini no backend e resposta via API de gerenciamento de conexões.
+- Chat autenticado pelo Cognito, com agente Strands e Gemini na Lambda, histórico por conversa no DynamoDB e consulta ao relógio NTP.br pela API REST `POST /v1/chat`.
 - Dashboard com indicadores calculados a partir dos cadastros, progresso das rotas e alertas de alocação.
 - Alunos, motoristas, veículos e rotas: cadastro, edição, detalhes, exclusão confirmada e proteção de vínculos.
 - Busca, filtros, paginação, estados vazios, exportação CSV dos resultados e cópia JSON.
@@ -47,6 +47,14 @@ npm run build
 ```
 
 Antes dos testes, execute `npm ci --prefix backend`. O build gera `dist/`. Os testes verificam regras de negócio, integridade dos vínculos, mensagens do chat, limites de resposta, validação criptográfica de tokens e validação do perfil e da foto. A demonstração na AWS precisa ser validada separadamente.
+
+## Agente Strands
+
+O chat em `#chat` usa o endereço `ChatEndpoint` da stack `infra/agent-chat.yaml` na propriedade `chatApiUrl` de `config.js`. A stack usa o Cognito, a LabRole, o segredo Gemini e o bucket de artefatos do SIGTE. O ZIP da Lambda deve conter `agent-chat/handler.py`, `agent-chat/clock_tool.py` e as dependências de `agent-chat/requirements.txt` na raiz. Instale as dependências para Python 3.12 e Linux x86-64 no pacote da Lambda.
+
+Cada sessão iniciada após o login envia um identificador de conversa nas requisições. A Lambda combina esse identificador com o `sub` validado no Cognito e reapresenta ao agente até oito interações recentes. Os registros expiram após 24 horas sem atividade. A ferramenta de horário consulta o mesmo serviço usado pelo [relógio NTP.br](https://relogio.ntp.br/horacerta/glight.php), usa Brasília por padrão e informa o fuso da resposta.
+
+Com as dependências de `agent-chat/requirements.txt` instaladas, execute `python -m unittest discover -s agent-chat -p 'test_*.py'`. Para demonstrar no SIGTE, envie um nome fictício, depois pergunte qual nome você informou e que horas são agora no horário de Brasília. Compare com o relógio de referência no mesmo fuso.
 
 ## Publicação no AWS Amplify
 

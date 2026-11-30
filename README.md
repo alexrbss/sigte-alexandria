@@ -1,89 +1,85 @@
 # SIGTE Alexandria
 
-Sistema acadêmico de gestão do transporte escolar, construído a partir das telas de referência. Projeto independente do Smartlab, sem dependências de execução no navegador.
+Projeto acadêmico de gestão do transporte escolar de Alexandria (RN). O sistema reúne um painel de operação, cadastros de alunos, motoristas, veículos e rotas, perfil autenticado e um agente de IA que lembra mensagens da conversa e consulta a hora atual no Brasil.
 
-## Executar
+[Abrir o SIGTE Alexandria](https://rubens.atchin.web.ufersa.dev.br/) · [Endereço alternativo no Amplify](https://main.doe626c8qm0sc.amplifyapp.com/)
 
-Requisito: Node.js 22 ou superior.
+## O que o sistema faz
+
+- **Transporte escolar.** Cadastros demonstrativos com busca, filtros e exportação. O sistema verifica duplicidades, vínculos, capacidade e disponibilidade antes de alocar veículos e motoristas.
+- **Login e perfil.** O Amazon Cognito autentica o usuário via Authorization Code com PKCE. As rotas `GET /profile` e `PUT /profile` recuperam e salvam o perfil. O DynamoDB guarda os campos cadastrais e um bucket privado no S3 guarda a foto.
+- **Chat com IA.** A tela **Chat com IA** envia perguntas para `POST /chat` no stage `v1` de uma API REST do API Gateway. A Lambda `sigte-alexandria-agent-chat` executa o agente Strands com Gemini. A API exige um token de acesso do Cognito com o escopo `openid`.
+
+O frontend usa HTML, CSS e JavaScript e navega por fragmentos de URL como `#dashboard` e `#chat`. Os cadastros de transporte usam `localStorage` e ficam no navegador e no domínio em que foram criados. Use dados fictícios na demonstração.
+
+## Demonstrar o agente Strands
+
+1. Entre no [SIGTE](https://rubens.atchin.web.ufersa.dev.br/) com uma conta do Cognito e abra **Chat com IA**.
+2. Envie `Meu codinome é Farol Azul. Diga só OK.`
+3. Na mesma conversa, pergunte `Qual é meu codinome e que horas são agora em Brasília? Inclua os segundos e cite o NTP.br.`
+4. Confira se o agente recupera **Farol Azul** e retorna a hora de Brasília no momento do teste. Use o mesmo fuso ao comparar com o [relógio de referência do NTP.br](https://relogio.ntp.br/horacerta/glight.php).
+
+A Lambda carrega até oito pares de pergunta e resposta do DynamoDB a cada solicitação. O histórico fica separado pelo `sub` autenticado no Cognito e pelo identificador da conversa. Após 24 horas de inatividade, a Lambda deixa de usar esse histórico. Um novo login na interface inicia outra conversa. Para consultar a hora, a ferramenta `consultar_hora_brasil` usa o mesmo serviço que alimenta o relógio de referência e converte a resposta para o fuso solicitado. O padrão é o horário de Brasília.
+
+Para registrar a entrega, capture as duas perguntas e a resposta final na tela do SIGTE. No API Gateway, **Stages** mostra `POST /chat` no stage `v1` e **Resources → Integration request** mostra o vínculo com a Lambda.
+
+## Rodar e testar localmente
+
+Com Node.js 22 ou superior, inicie o servidor na raiz do projeto.
 
 ```sh
 npm run dev
 ```
 
-Acesse http://127.0.0.1:5180.
+O servidor abre em `http://127.0.0.1:5180`. A configuração padrão em [`config.js`](config.js) usa os callbacks HTTPS do site. Para testar o fluxo autenticado com essa configuração, use um dos endereços publicados.
 
-O acesso usa Amazon Cognito. Configure os identificadores públicos em `config.js` após implantar o backend. O login fica desabilitado enquanto essa configuração estiver vazia. A conta demonstrativa antiga não dá acesso à nova versão.
-
-Veja [AVALIACOES-08-09.md](AVALIACOES-08-09.md) para implantação, configuração do Gemini e roteiro dos prints.
-
-Veja [AVALIACAO-11.md](AVALIACAO-11.md) para o perfil com S3 e DynamoDB.
-
-## Funcionalidades
-
-- Login Cognito com PKCE, access token em memória e saída.
-- Perfil autenticado com foto privada no S3 e dados persistidos no DynamoDB por GET/PUT /profile.
-- Chat autenticado pelo Cognito, com agente Strands e Gemini na Lambda, histórico por conversa no DynamoDB e consulta ao relógio NTP.br pela API REST `POST /v1/chat`.
-- Dashboard com indicadores calculados a partir dos cadastros, progresso das rotas e alertas de alocação.
-- Alunos, motoristas, veículos e rotas: cadastro, edição, detalhes, exclusão confirmada e proteção de vínculos.
-- Busca, filtros, paginação, estados vazios, exportação CSV dos resultados e cópia JSON.
-- Validação de matrícula, CNH e placa duplicadas, telefone, campos obrigatórios, validade de CNH e capacidade.
-- Bloqueio de veículo em manutenção, motorista indisponível e alocação duplicada no mesmo horário.
-- Menu para celular, foco de teclado, campos identificados, mensagens de erro e diálogos com Escape.
-- Notificações geradas a partir de alunos sem rota, lotação e CNHs vencidas ou próximas do vencimento.
-
-## Arquitetura e limites
-
-HTML, CSS e JavaScript em módulos ES. A navegação usa URLs com fragmentos (`#dashboard`, `#alunos` etc.), permitindo recarregar e compartilhar os endereços no Amplify sem regras de reescrita.
-
-Os cadastros são fictícios e persistidos em `localStorage`, isolados por navegador e domínio. Não inserir dados pessoais reais. O chat usa backend AWS e autenticação Cognito; os cadastros de transporte continuam locais e não são compartilhados entre usuários. Não há rastreamento GPS. Os horários de rotas não incluem duração: a validação de conflitos cobre saídas no mesmo horário. Os tokens do login ficam em memória e um recarregamento exige nova autenticação; apenas o verificador temporário de PKCE é salvo em `sessionStorage` durante o redirecionamento.
-
-Para uso operacional, substituir também a persistência local dos cadastros por API autenticada com autorização e banco compartilhado. O login Cognito protege o acesso ao chat, mas não transforma os cadastros locais em uma base de dados operacional.
-
-## Verificar e compilar
+Os comandos abaixo verificam o código JavaScript e geram os arquivos estáticos em `dist/`.
 
 ```sh
+npm ci --prefix backend
 npm test
 npm run build
 ```
 
-Antes dos testes, execute `npm ci --prefix backend`. O build gera `dist/`. Os testes verificam regras de negócio, integridade dos vínculos, mensagens do chat, limites de resposta, validação criptográfica de tokens e validação do perfil e da foto. A demonstração na AWS precisa ser validada separadamente.
+Use Python 3.12 para testar o histórico, a autenticação do handler e a ferramenta de horário do agente.
 
-## Agente Strands
+```sh
+python3.12 -m venv work/strands-venv
+work/strands-venv/bin/python -m pip install -r agent-chat/requirements.txt
+work/strands-venv/bin/python -m unittest discover -s agent-chat -p 'test_*.py'
+```
 
-O chat em `#chat` usa o endereço `ChatEndpoint` da stack `infra/agent-chat.yaml` na propriedade `chatApiUrl` de `config.js`. A stack usa o Cognito, a LabRole, o segredo Gemini e o bucket de artefatos do SIGTE. O ZIP da Lambda deve conter `agent-chat/handler.py`, `agent-chat/clock_tool.py` e as dependências de `agent-chat/requirements.txt` na raiz. Instale as dependências para Python 3.12 e Linux x86-64 no pacote da Lambda.
+Os testes Python simulam o armazenamento, o modelo e o serviço de horário. O roteiro de demonstração no site publicado verifica a integração com os serviços reais.
 
-Cada sessão iniciada após o login envia um identificador de conversa nas requisições. A Lambda combina esse identificador com o `sub` validado no Cognito e reapresenta ao agente até oito interações recentes. Os registros expiram após 24 horas sem atividade. A ferramenta de horário consulta o mesmo serviço usado pelo [relógio NTP.br](https://relogio.ntp.br/horacerta/glight.php), usa Brasília por padrão e informa o fuso da resposta.
+## Publicação na AWS
 
-Com as dependências de `agent-chat/requirements.txt` instaladas, execute `python -m unittest discover -s agent-chat -p 'test_*.py'`. Para demonstrar no SIGTE, envie um nome fictício, depois pergunte qual nome você informou e que horas são agora no horário de Brasília. Compare com o relógio de referência no mesmo fuso.
+O ambiente do projeto usa o AWS Academy Learner Lab em `us-east-1`. O frontend e o backend são publicados separadamente.
 
-## Publicação no AWS Amplify
+### Backend do agente
 
-Aplicação criada no Learner Lab, região `us-east-1`:
+1. Monte um ZIP com `handler.py`, `clock_tool.py` e as dependências de [`agent-chat/requirements.txt`](agent-chat/requirements.txt) na raiz. Use dependências compatíveis com Python 3.12 e Linux x86-64 da Lambda.
+2. Envie o ZIP ao bucket de artefatos. Use uma nova chave de objeto para cada versão do pacote.
+3. Implante ou atualize a stack `sigte-alexandria-agent-chat` com [`infra/agent-chat.yaml`](infra/agent-chat.yaml). Informe o bucket e a chave do pacote (`CodeBucket`, `CodeKey`), os identificadores do Cognito (`UserPoolId`, `ClientId`), o ARN do segredo (`GeminiSecretArn`), o modelo (`GeminiModel`) e o ARN da role de execução (`ExecutionRoleArn`). O parâmetro `FrontendOrigin` define o domínio principal permitido pelo CORS.
+4. Use a saída `ChatEndpoint` da stack como `chatApiUrl` em [`config.js`](config.js) e valide o chat pelo site após publicar o frontend.
 
-- Nome: `sigte-alexandria`
-- App ID: `doe626c8qm0sc`
-- Branch: `main`
-- Endereço: https://main.doe626c8qm0sc.amplifyapp.com
-- Domínio solicitado: `rubens.atchin.web.ufersa.dev.br`
+A chave do Gemini fica no Secrets Manager. A Lambda recebe o ARN do segredo e lê seu valor em execução.
 
-Publicação manual: executar o build, compactar **os arquivos de dentro de `dist/`**, abrir a aplicação no Amplify e usar **Deploy updates** para enviar o ZIP. O pacote local `sigte-amplify.zip` contém `index.html` na raiz. Não enviar a pasta do projeto inteiro.
+### Frontend no Amplify Hosting
 
-Publicação por Git: usar esta pasta como raiz de um repositório separado; `amplify.yml` executa os testes, compila e publica `dist/`. A hospedagem manual atual não acompanha automaticamente alterações locais.
+O app `sigte-alexandria` (`doe626c8qm0sc`) usa a branch de hospedagem `main` com publicação manual. Gere o build e compacte o conteúdo de `dist/` com `index.html` na raiz do ZIP.
 
-A disponibilidade e o custo dos recursos AWS dependem das regras e do saldo do Learner Lab. Não armazenar chaves AWS em arquivos públicos ou no front-end.
+```sh
+npm run build
+(cd dist && zip -r ../sigte-amplify.zip .)
+```
 
-Documentação oficial:
+Envie o ZIP por **Deploy updates** no Amplify. O push para o GitHub atualiza o código-fonte. O ZIP enviado ao Amplify atualiza o site publicado.
 
-- https://docs.aws.amazon.com/amplify/latest/userguide/manual-deploys.html
-- https://docs.aws.amazon.com/amplify/latest/userguide/to-add-a-custom-domain-managed-by-amazon-route-53.html
+## Arquivos e etapas anteriores
 
-## Estrutura
-
-- `index.html`: documento de entrada.
-- `style.css`: identidade visual e layout responsivo.
-- `app.js`: telas, navegação e interações.
-- `model.js`: dados de exemplo, validação e regras de negócio.
-- `server.js`: servidor local de desenvolvimento.
-- `build.js`: empacotamento estático.
-- `tests/model.test.js`: testes automatizados.
-- `amplify.yml`: configuração para build pelo Amplify.
+- [`app.js`](app.js), [`model.js`](model.js) e [`style.css`](style.css) — telas, regras de negócio e estilos.
+- [`auth.js`](auth.js), [`profile.js`](profile.js) e [`chat.js`](chat.js) — login, perfil e integração do chat REST no navegador.
+- [`agent-chat/`](agent-chat/) — agente Strands, ferramenta de horário, dependências e testes Python.
+- [`infra/`](infra/) — templates AWS para o agente, o perfil e os recursos das etapas anteriores.
+- [Avaliação 11](AVALIACAO-11.md) — perfil com S3 e DynamoDB.
+- [Avaliações 08 e 09](AVALIACOES-08-09.md) — histórico do login e do chat via WebSocket. A tela atual usa a API REST descrita neste README.
